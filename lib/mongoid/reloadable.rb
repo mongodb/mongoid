@@ -28,6 +28,7 @@ module Mongoid
       @attributes = reloaded
       @attributes_before_type_cast = {}
       changed_attributes.clear
+      @pre_create_changed_attributes = nil
       reset_readonly
       apply_defaults
       reload_relations
