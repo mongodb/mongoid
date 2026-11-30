@@ -132,40 +132,30 @@ module Mongoid
         # @param [ Array<Hash> ] sets The atomic sets.
         #
         # @return [ Array<Hash> | nil ] The atomic sets, or nil if the base
-        #   document is not being assigned.
+        #   document is not persisted or is not being assigned.
         def add_atomic_sets(sets)
-          return unless _assigning?
-
-          unless _base.persisted?
-            # A new document is persisted whole by its parent with a $set or
-            # $push. Pending delayed updates recorded anywhere in its subtree
-            # are redundant, and they may point at paths from before it was
-            # attached (for example, an existing document moved into a new
-            # embedded parent). Drop them so they cannot conflict with the
-            # wholesale write.
-            clear_delayed_atomic_sets(_base)
-            return
+          if _assigning? && _base.embedded? && _base.new_record?
+            # The new parent is written whole, including its assigned children.
+            # Their delayed sets can still refer to their previous locations.
+            _base.collect_children.each do |child|
+              child.delayed_atomic_sets.clear
+            end
           end
+          return unless _assigning? && _base.persisted?
 
           _base.delayed_atomic_sets[path].try(:clear)
           _base.collect_children.each do |child|
             child.delayed_atomic_sets.clear
           end
 
-          _base.delayed_atomic_sets[path] = sets
-        end
+          # If the base document is itself inserted wholesale via a $set of
+          # its atomic path, that $set already contains these documents, and
+          # a nested $set under the same path would conflict with it. The
+          # cleanup above has already cleared the delayed sets the assigned
+          # children recorded, so skipping the recording here is safe.
+          return if _base.settable?
 
-        # Clear the delayed atomic sets of the document and all of its
-        # descendants.
-        #
-        # @api private
-        #
-        # @param [ Document ] document The root of the subtree to clear.
-        def clear_delayed_atomic_sets(document)
-          document.delayed_atomic_sets.clear
-          document.collect_children.each do |child|
-            clear_delayed_atomic_sets(child)
-          end
+          _base.delayed_atomic_sets[path] = sets
         end
 
         # Perform a batch persist of the provided documents with a $set.
@@ -277,11 +267,6 @@ module Mongoid
 
         # Get the atomic path.
         #
-        # The path is derived from the base document instead of the first
-        # unscoped document: a document that was moved to another parent keeps
-        # its slot in _unscoped when the removal is not going to be persisted
-        # yet, and its atomic path would then point at the destination.
-        #
         # @api private
         #
         # @example Get the atomic path.
@@ -289,7 +274,11 @@ module Mongoid
         #
         # @return [ String ] The atomic path.
         def path
-          @path ||= Mongoid::Atomic::Paths::Embedded::Many.position_without_document(_base, _association)
+          @path ||= if _unscoped.empty?
+                      Mongoid::Atomic::Paths::Embedded::Many.position_without_document(_base, _association)
+                    else
+                      _unscoped.first.atomic_path
+                    end
         end
 
         # Clear the cache for path and atomic_paths. This method is used when
@@ -297,16 +286,17 @@ module Mongoid
         # document yet, which can cause path and atomic_paths to be calculated
         # incorrectly later.
         #
+        # @param [ true | false ] reset_selector Whether to invalidate the
+        #   cached selector along with the path.
+        #
         # @api private
-        def clear_atomic_path_cache
+        def clear_atomic_path_cache(reset_selector: false)
           self.path = nil
+          @selector = nil if reset_selector
           _base.instance_variable_set(:@atomic_paths, nil)
         end
 
         # Set the atomic path.
-        #
-        # The selector is derived from the same path, so it is invalidated
-        # together with it.
         #
         # @api private
         #
@@ -317,7 +307,6 @@ module Mongoid
         #
         # @return [ String ] The path.
         def path=(value)
-          @selector = nil
           @path = value
         end
 
