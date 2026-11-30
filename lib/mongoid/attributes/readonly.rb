@@ -22,13 +22,31 @@ module Mongoid
       # @return [ true, false ] If the document is new, or if the field is not
       #   readonly.
       def attribute_writable?(name)
-        new_record? || (!readonly_attributes.include?(name) && _loaded?(name))
+        return true if new_record?
+
+        readonly = self.class.readonly_attributes
+        return _loaded?(name) if readonly.empty?
+
+        path = self.class.readonly_field_name(name)
+        return false if readonly.include?(path)
+
+        readonly.each do |field|
+          # A readonly attribute that is a declared field with a dotted name
+          # is that literal field, not a path prefix.
+          next if field.include?('.') && self.class.fields.key?(field)
+
+          # A path that is a declared field with a dotted name addresses that
+          # literal field, not a descendant of the readonly attribute.
+          return false if path.start_with?("#{field}.") && !self.class.fields.key?(path)
+        end
+
+        _loaded?(name)
       end
 
       private
 
       def as_writable_attribute!(name, value = :nil)
-        normalized_name = database_field_name(name)
+        normalized_name = self.class.readonly_field_name(name)
         if attribute_writable?(normalized_name)
           yield(normalized_name)
         else
@@ -64,8 +82,20 @@ module Mongoid
         # @param [ Array<Symbol> ] names The names of the fields.
         def attr_readonly(*names)
           names.each do |name|
-            readonly_attributes << database_field_name(name)
+            readonly_attributes << readonly_field_name(name)
           end
+        end
+
+        # Returns the database field name for a readonly attribute, also
+        # resolving an aliased first segment of a dotted path.
+        #
+        # @api private
+        def readonly_field_name(name)
+          name = name.to_s
+          return database_field_name(name) if !name.include?('.') || fields.key?(name) || aliased_fields.key?(name)
+
+          head, tail = name.split('.', 2)
+          "#{aliased_fields.fetch(head, head)}.#{tail}"
         end
       end
     end
