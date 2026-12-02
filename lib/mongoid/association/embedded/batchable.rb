@@ -114,7 +114,12 @@ module Mongoid
             _base.delayed_atomic_sets.delete(path) unless _assigning?
             docs = normalize_docs(docs).compact
             _target.clear and _unscoped.clear
+            # A delayed unset from an earlier blank assignment of this
+            # association is keyed by the association name (see
+            # Atomic#add_atomic_unset), while one from remove_attribute is
+            # keyed by the absolute attribute path.
             _base.delayed_atomic_unsets.delete(path)
+            _base.delayed_atomic_unsets.delete(_association.name.to_s)
             clear_atomic_path_cache
             inserts = execute_batch_set(docs)
             add_atomic_sets(inserts)
