@@ -233,6 +233,13 @@ describe Mongoid::Config do
       end
     end
 
+    # Config.reset does not invoke the option's on_change callback, so use the
+    # setter to restore any global state the callback modifies (e.g. the BSON
+    # registry for allow_bson5_decimal128).
+    after do
+      Mongoid.send("#{option}=", default)
+    end
+
     context 'when the value is false' do
 
       let(:conf) do
