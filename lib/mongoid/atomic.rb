@@ -330,6 +330,33 @@ module Mongoid
       flagged_destroys.clear
     end
 
+    # Invalidate the cached atomic paths for this document and its
+    # descendants.
+    #
+    # Atomic paths are cached for persisted documents. When a document is
+    # attached to a different parent, those cached paths point at the old
+    # location, and so do the paths cached by the batchable association
+    # proxies below it.
+    #
+    # @api private
+    def _reset_atomic_paths!
+      @atomic_paths = nil
+      embedded_relations.each_key do |name|
+        proxy = ivar(name)
+        next unless proxy
+
+        if proxy.respond_to?(:clear_atomic_path_cache, true)
+          proxy.send(:clear_atomic_path_cache, reset_selector: true)
+        end
+
+        target = proxy.respond_to?(:_target) ? proxy._target : proxy
+        children = target.is_a?(Array) ? target : [ target ]
+        children.compact.each do |child|
+          child._reset_atomic_paths!
+        end
+      end
+    end
+
     private
 
     # Clears all pending atomic updates.

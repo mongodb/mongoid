@@ -513,4 +513,136 @@ describe Mongoid::Atomic::Modifiers do
       end
     end
   end
+
+  context 'when moving an existing embedded document with pending nested changes' do
+    let(:cabinet) do
+      cabinet = ModifierModels::Cabinet.find(ModifierModels::Cabinet.create!.id)
+      cabinet.build_source(items: [ { name: 'old' } ])
+      cabinet.save!
+      ModifierModels::Cabinet.find(cabinet.id)
+    end
+
+    let(:item) { cabinet.source.items.first }
+
+    before do
+      item.assign_attributes(widgets: [ { label: 'w' } ])
+      cabinet.drawer.assign_attributes(items: [ item ])
+    end
+
+    it 'does not retain an atomic set at the old path' do
+      expect(cabinet.atomic_updates.fetch('$set', {}).keys).to contain_exactly('drawer')
+    end
+
+    it 'saves the moved document and replaces the source without duplicates' do
+      item_id = item.id
+      cabinet.source.assign_attributes(items: [ { name: 'new' } ])
+      cabinet.save!
+
+      stored = ModifierModels::Cabinet.collection.find(_id: cabinet.id).first
+      expect(stored['source']['items'].map { |doc| doc['name'] }).to eq([ 'new' ])
+      expect(stored['drawer']['items'].map { |doc| doc['_id'] }).to eq([ item_id ])
+      expect(stored['drawer']['items'].first['name']).to eq('old')
+      expect(stored['drawer']['items'].first['widgets'].map { |doc| doc['label'] }).to eq([ 'w' ])
+    end
+
+    it 'writes subsequent changes to the new parent without a reload' do
+      item_id = item.id
+      cabinet.source.assign_attributes(items: [ { name: 'new' } ])
+      cabinet.save!
+
+      moved = cabinet.drawer.items.first
+      moved.name = 'updated'
+      moved.widgets.build(label: 'w2')
+      cabinet.save!
+
+      stored = ModifierModels::Cabinet.collection.find(_id: cabinet.id).first
+      expect(stored['source']['items'].map { |doc| doc['name'] }).to eq([ 'new' ])
+      expect(stored['source']['items'].first).not_to have_key('widgets')
+
+      moved_item = stored['drawer']['items'].find { |doc| doc['_id'] == item_id }
+      expect(moved_item['name']).to eq('updated')
+      expect(moved_item['widgets'].map { |doc| doc['label'] }).to eq(%w[w w2])
+    end
+
+    context 'when a validation fails before saving' do
+      around do |example|
+        validators = ModifierModels::Item.validators.dup
+        callbacks = ModifierModels::Item._validate_callbacks.to_a
+        example.run
+        expect(ModifierModels::Item.validators).to eq(validators)
+        expect(ModifierModels::Item._validate_callbacks.to_a).to eq(callbacks)
+      end
+
+      it 'keeps the pending move and saves it after the error is fixed' do
+        item_id = item.id
+        cabinet.source.assign_attributes(items: [ { name: nil } ])
+        invalid_item = cabinet.source.items.first
+        expect(invalid_item).to receive(:valid?).at_least(:once).and_return(false)
+        expect { cabinet.save! }.to raise_error(Mongoid::Errors::Validations)
+
+        stored = ModifierModels::Cabinet.collection.find(_id: cabinet.id).first
+        expect(stored['source']['items'].map { |doc| doc['name'] }).to eq([ 'old' ])
+        expect(stored['source']['items'].first).not_to have_key('widgets')
+        expect(stored).not_to have_key('drawer')
+
+        cabinet.source.assign_attributes(items: [ { name: 'new' } ])
+        cabinet.save!
+
+        stored = ModifierModels::Cabinet.collection.find(_id: cabinet.id).first
+        expect(stored['source']['items'].map { |doc| doc['name'] }).to eq([ 'new' ])
+        moved_item = stored['drawer']['items'].find { |doc| doc['_id'] == item_id }
+        expect(moved_item['widgets'].map { |doc| doc['label'] }).to eq([ 'w' ])
+      end
+    end
+  end
+
+  context 'when moving an item with a cached association selector' do
+    it 'writes subsequent association changes to the new parent' do
+      cabinet = ModifierModels::Cabinet.find(ModifierModels::Cabinet.create!.id)
+      cabinet.build_source(items: [ { name: 'first' }, { name: 'old' } ])
+      cabinet.save!
+
+      item = cabinet.source.items.last
+      before = [ ModifierModels::Widget.new(label: 'before') ]
+      item.widgets.concat(before)
+      item.assign_attributes(widgets: [ { label: 'pending' } ])
+      cabinet.drawer.assign_attributes(items: [ item ])
+      cabinet.source.assign_attributes(items: [ { name: 'new' } ])
+      cabinet.save!
+
+      added = ModifierModels::Widget.new(label: 'after')
+      batch = [ added ]
+      item.widgets.concat(batch)
+
+      stored = ModifierModels::Cabinet.collection.find(_id: cabinet.id).first
+      expect(stored.dig('source', 'items').map { |doc| doc['name'] }).to eq([ 'new' ])
+      expect(stored.dig('drawer', 'items', 0, 'widgets').map { |doc| doc['label'] }).to eq(%w[pending after])
+      expect(added).to be_persisted
+    end
+
+    it 'writes through a cached descendant association at the new location' do
+      cabinet = ModifierModels::Cabinet.find(ModifierModels::Cabinet.create!.id)
+      cabinet.build_source(items: [ { name: 'old', widgets: [ { label: 'original' } ] } ])
+      cabinet.save!
+      cabinet = ModifierModels::Cabinet.find(cabinet.id)
+
+      item = cabinet.source.items.first
+      widget = item.widgets.first
+      before = [ ModifierModels::Part.new(code: 'before') ]
+      widget.parts.concat(before)
+      item.assign_attributes(widgets: [ widget, ModifierModels::Widget.new(label: 'pending') ])
+      cabinet.drawer.assign_attributes(items: [ item ])
+      cabinet.source.assign_attributes(items: [ { name: 'new' } ])
+      cabinet.save!
+
+      added = ModifierModels::Part.new(code: 'after')
+      batch = [ added ]
+      widget.parts.concat(batch)
+
+      stored = ModifierModels::Cabinet.collection.find(_id: cabinet.id).first
+      expect(stored.dig('source', 'items').map { |doc| doc['name'] }).to eq([ 'new' ])
+      expect(stored.dig('drawer', 'items', 0, 'widgets', 0, 'parts').map { |doc| doc['code'] }).to eq(%w[before after])
+      expect(added).to be_persisted
+    end
+  end
 end
