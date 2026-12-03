@@ -79,6 +79,22 @@ module MONGOID5364Spec
 end
 
 describe 'embeds_many associations' do
+  def root_with_items
+    StaleEmbeddedPathSpec::Root.create!(
+      items: [
+        StaleEmbeddedPathSpec::Item.new(
+          name: 'a', label: 'a-label', leaves: [ StaleEmbeddedPathSpec::Leaf.new(name: 'a1') ]
+        ),
+        StaleEmbeddedPathSpec::Item.new(
+          name: 'b', label: 'b-label', leaves: [ StaleEmbeddedPathSpec::Leaf.new(name: 'b1') ]
+        ),
+        StaleEmbeddedPathSpec::Item.new(
+          name: 'c', label: 'c-label', leaves: [ StaleEmbeddedPathSpec::Leaf.new(name: 'c1') ]
+        )
+      ]
+    )
+  end
+
   context 'when an embedded sibling is removed after an embedded association is changed' do
     it 'writes a replaced association to the current array position' do
       root = root_with_items
@@ -238,21 +254,56 @@ describe 'embeds_many associations' do
       expect(persisted_b.leaves.map(&:name)).to eq([ 'replaced' ])
       expect(persisted_c.leaves.map(&:name)).to eq([ 'c1' ])
     end
+  end
 
-    def root_with_items
-      StaleEmbeddedPathSpec::Root.create!(
-        items: [
-          StaleEmbeddedPathSpec::Item.new(
-            name: 'a', label: 'a-label', leaves: [ StaleEmbeddedPathSpec::Leaf.new(name: 'a1') ]
-          ),
-          StaleEmbeddedPathSpec::Item.new(
-            name: 'b', label: 'b-label', leaves: [ StaleEmbeddedPathSpec::Leaf.new(name: 'b1') ]
-          ),
-          StaleEmbeddedPathSpec::Item.new(
-            name: 'c', label: 'c-label', leaves: [ StaleEmbeddedPathSpec::Leaf.new(name: 'c1') ]
-          )
-        ]
-      )
+  context 'when a nested association is assigned an empty array and then replaced' do
+    it 'persists the replacement assigned with the association setter' do
+      root = root_with_items
+      b = root.items[1]
+
+      b.assign_attributes(leaves: [])
+      b.leaves = [ StaleEmbeddedPathSpec::Leaf.new(name: 'replaced') ]
+      root.save!
+
+      persisted_root = StaleEmbeddedPathSpec::Root.find(root.id)
+      persisted_a, persisted_b, persisted_c = persisted_root.items.to_a
+
+      expect(persisted_a.leaves.map(&:name)).to eq([ 'a1' ])
+      expect(persisted_b.leaves.map(&:name)).to eq([ 'replaced' ])
+      expect(persisted_c.leaves.map(&:name)).to eq([ 'c1' ])
+    end
+
+    it 'persists the replacement assigned with assign_attributes' do
+      root = root_with_items
+      b = root.items[1]
+
+      b.assign_attributes(leaves: [])
+      b.assign_attributes(leaves: [ { name: 'replaced' } ])
+      root.save!
+
+      persisted_root = StaleEmbeddedPathSpec::Root.find(root.id)
+      persisted_a, persisted_b, persisted_c = persisted_root.items.to_a
+
+      expect(persisted_a.leaves.map(&:name)).to eq([ 'a1' ])
+      expect(persisted_b.leaves.map(&:name)).to eq([ 'replaced' ])
+      expect(persisted_c.leaves.map(&:name)).to eq([ 'c1' ])
+    end
+
+    it 'keeps unsetting a removed attribute when the association is replaced' do
+      root = root_with_items
+      b = root.items[1]
+
+      b.remove_attribute(:label)
+      b.leaves = [ StaleEmbeddedPathSpec::Leaf.new(name: 'replaced') ]
+      root.save!
+
+      persisted_root = StaleEmbeddedPathSpec::Root.find(root.id)
+      persisted_a, persisted_b, persisted_c = persisted_root.items.to_a
+
+      expect(persisted_a.label).to eq('a-label')
+      expect(persisted_b.label).to be_nil
+      expect(persisted_b.leaves.map(&:name)).to eq([ 'replaced' ])
+      expect(persisted_c.label).to eq('c-label')
     end
   end
 
