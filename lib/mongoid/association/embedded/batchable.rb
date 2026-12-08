@@ -100,8 +100,8 @@ module Mongoid
         def batch_replace(docs)
           if docs.blank?
             if _assigning? && !empty?
-              _base.delayed_atomic_sets.delete(path)
               clear_atomic_path_cache
+              _base.delayed_atomic_sets.delete(path)
               _base.add_atomic_unset(first)
               target_duplicate = _target.dup
               pre_process_batch_remove(target_duplicate, :delete)
@@ -110,10 +110,16 @@ module Mongoid
               batch_remove(_target.dup)
             end
           elsif _target != docs
+            clear_atomic_path_cache
             _base.delayed_atomic_sets.delete(path) unless _assigning?
             docs = normalize_docs(docs).compact
             _target.clear and _unscoped.clear
+            # A delayed unset from an earlier blank assignment of this
+            # association is keyed by the association name (see
+            # Atomic#add_atomic_unset), while one from remove_attribute is
+            # keyed by the absolute attribute path.
             _base.delayed_atomic_unsets.delete(path)
+            _base.delayed_atomic_unsets.delete(_association.name.to_s)
             clear_atomic_path_cache
             inserts = execute_batch_set(docs)
             add_atomic_sets(inserts)
@@ -134,11 +140,13 @@ module Mongoid
         # @return [ Array<Hash> | nil ] The atomic sets, or nil if the base
         #   document is not persisted or is not being assigned.
         def add_atomic_sets(sets)
-          # New embedded documents are persisted whole by their parent with a
-          # $set or $push. A delayed update for one of their associations is
-          # redundant whether or not the document is attached to its parent.
-          # Before attachment, its path is relative to the document instead
-          # of the root.
+          if _assigning? && _base.embedded? && _base.new_record?
+            # The new parent is written whole, including its assigned children.
+            # Their delayed sets can still refer to their previous locations.
+            _base.collect_children.each do |child|
+              child.delayed_atomic_sets.clear
+            end
+          end
           return unless _assigning? && _base.persisted?
 
           _base.delayed_atomic_sets[path].try(:clear)
@@ -284,9 +292,13 @@ module Mongoid
         # document yet, which can cause path and atomic_paths to be calculated
         # incorrectly later.
         #
+        # @param [ true | false ] reset_selector Whether to invalidate the
+        #   cached selector along with the path.
+        #
         # @api private
-        def clear_atomic_path_cache
+        def clear_atomic_path_cache(reset_selector: false)
           self.path = nil
+          @selector = nil if reset_selector
           _base.instance_variable_set(:@atomic_paths, nil)
         end
 

@@ -62,6 +62,7 @@ module ModifierModels
   class Cabinet
     include Mongoid::Document
 
+    embeds_one :source, class_name: 'ModifierModels::Drawer'
     embeds_one :drawer, class_name: 'ModifierModels::Drawer', autobuild: true
   end
 
@@ -86,5 +87,13 @@ module ModifierModels
 
     field :label, type: String
     embedded_in :item, class_name: 'ModifierModels::Item'
+    embeds_many :parts, class_name: 'ModifierModels::Part'
+  end
+
+  class Part
+    include Mongoid::Document
+
+    field :code, type: String
+    embedded_in :widget, class_name: 'ModifierModels::Widget'
   end
 end
