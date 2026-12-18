@@ -498,45 +498,191 @@ describe Mongoid::Interceptable do
   end
 
   describe '#run_after_callbacks' do
-    let(:object) do
-      TestClass.new
+    context 'when running callbacks on an instance' do
+      let(:object) do
+        TestClass.new
+      end
+
+      before do
+        object.run_after_callbacks(:save)
+      end
+
+      it 'runs the after callbacks' do
+        expect(object.after_save_called).to be true
+      end
+
+      it 'does not run the before callbacks' do
+        expect(object.before_save_called).to be_nil
+      end
     end
 
-    before do
-      object.run_after_callbacks(:save)
+    context 'when running callbacks multiple times' do
+      let(:klass) do
+        Class.new do
+          include Mongoid::Interceptable
+
+          attr_reader :after_save_called
+
+          after_save do
+            @after_save_called = true
+          end
+        end
+      end
+
+      it 'defines the targeted callbacks method at most once and runs callbacks on each instance' do
+        allow(klass).to receive(:define_method).and_call_original
+        instances = Array.new(3) { klass.new }
+        instances.each { |instance| instance.run_after_callbacks(:save) }
+
+        expect(instances.map(&:after_save_called)).to eq([ true, true, true ])
+        expect(klass).to have_received(:define_method).at_most(:once)
+      end
     end
 
-    it 'runs the after callbacks' do
-      expect(object.after_save_called).to be true
+    context 'when a subclass defines additional after callbacks' do
+      let(:parent_class) do
+        Class.new do
+          include Mongoid::Interceptable
+
+          attr_reader :calls
+
+          def initialize
+            @calls = []
+          end
+
+          after_save do
+            @calls << :parent
+          end
+        end
+      end
+
+      let(:child_class) do
+        Class.new(parent_class) do
+          after_save do
+            @calls << :child
+          end
+        end
+      end
+
+      it 'runs both parent and child after callbacks on the subclass after running on the parent' do
+        parent_class.new.run_after_callbacks(:save)
+
+        child = child_class.new
+        child.run_after_callbacks(:save)
+
+        expect(child.calls).to eq(%i[parent child])
+      end
     end
 
-    it 'does not run the before callbacks' do
-      expect(object.before_save_called).to be_nil
-    end
+    context 'when callbacks are modified after the first run' do
+      let(:klass) do
+        Class.new do
+          include Mongoid::Interceptable
 
-    it 'defines the targeted callbacks method only once' do
-      allow(TestClass).to receive(:define_method).and_call_original
-      3.times { TestClass.new.run_after_callbacks(:save) }
-      expect(TestClass).to have_received(:define_method)
-        .with('_run__after__save__callbacks').at_most(:once)
+          attr_reader :calls
+
+          def initialize
+            @calls = []
+          end
+
+          after_save :record_initial
+
+          def record_initial
+            @calls << :initial
+          end
+        end
+      end
+
+      it 'runs callbacks added after the first run' do
+        klass.new.run_after_callbacks(:save)
+        klass.after_save { calls << :added }
+
+        instance = klass.new
+        instance.run_after_callbacks(:save)
+
+        expect(instance.calls).to eq(%i[initial added])
+      end
+
+      it 'does not run callbacks after reset_callbacks is called' do
+        klass.new.run_after_callbacks(:save)
+        klass.reset_callbacks(:save)
+
+        instance = klass.new
+        instance.run_after_callbacks(:save)
+
+        expect(instance.calls).to be_empty
+      end
+
+      it 'does not run a callback after skip_callback is called' do
+        klass.new.run_after_callbacks(:save)
+        klass.skip_callback(:save, :after, :record_initial)
+
+        instance = klass.new
+        instance.run_after_callbacks(:save)
+
+        expect(instance.calls).to be_empty
+      end
     end
   end
 
   describe '#run_before_callbacks' do
-    let(:object) do
-      TestClass.new
+    context 'when running callbacks on an instance' do
+      let(:object) do
+        TestClass.new
+      end
+
+      before do
+        object.run_before_callbacks(:save)
+      end
+
+      it 'runs the before callbacks' do
+        expect(object.before_save_called).to be true
+      end
+
+      it 'does not run the after callbacks' do
+        expect(object.after_save_called).to be_nil
+      end
     end
 
-    before do
-      object.run_before_callbacks(:save)
-    end
+    context 'when a subclass defines additional before callbacks' do
+      let(:parent_class) do
+        Class.new do
+          include Mongoid::Interceptable
 
-    it 'runs the before callbacks' do
-      expect(object.before_save_called).to be true
-    end
+          attr_reader :calls
 
-    it 'does not run the after callbacks' do
-      expect(object.after_save_called).to be_nil
+          def initialize
+            @calls = []
+          end
+
+          before_save do
+            @calls << :parent
+          end
+        end
+      end
+
+      let(:child_class) do
+        Class.new(parent_class) do
+          before_save do
+            @calls << :child
+            throw :abort
+          end
+
+          before_save do
+            @calls << :child_after_abort
+          end
+        end
+      end
+
+      it 'runs the subclass before callback and halts the chain after running on the parent' do
+        parent_class.new.run_before_callbacks(:save)
+
+        child = child_class.new
+        child.run_before_callbacks(:save)
+
+        expect(child.calls).to eq(%i[parent child])
+        expect(child.before_callback_halted).to be true
+      end
     end
   end
 
