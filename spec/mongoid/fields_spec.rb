@@ -1208,6 +1208,35 @@ describe Mongoid::Fields do
       end
     end
 
+    context 'when a subclass declares an encrypted field and the parent declares it as a plain field' do
+      let(:parent) do
+        klass = stub_const('PlainFieldParent', Class.new)
+        klass.include(Mongoid::Document)
+        klass
+      end
+
+      let(:child) do
+        parent
+        klass = stub_const('PlainFieldChild', Class.new(parent))
+        klass.field(:secret, type: String, encrypt: { deterministic: true })
+        klass
+      end
+
+      after do
+        Mongoid.deregister_model(child)
+        Mongoid.deregister_model(parent)
+      end
+
+      it 'replaces the encrypted field on the subclass' do
+        child
+
+        parent.field(:secret, type: String)
+
+        expect(parent.fields['secret']).not_to be_encrypted
+        expect(child.fields['secret']).not_to be_encrypted
+      end
+    end
+
     context 'custom options' do
       let(:handler) do
         proc {}
@@ -1812,6 +1841,14 @@ describe Mongoid::Fields do
       subject { Person.database_field_name('') }
 
       it { is_expected.to eq '' }
+    end
+
+    context 'when the returned name is mutated' do
+      it 'does not corrupt the aliased field map' do
+        Person.database_field_name('test') << '_mutated'
+
+        expect(Person.database_field_name('test')).to eq('t')
+      end
     end
 
     context 'given a String' do

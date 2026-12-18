@@ -147,6 +147,48 @@ module Crypt
     embedded_in :account, class_name: 'Crypt::Account'
   end
 
+  # Embedded associations persisted under a store_as key that differs from
+  # the association name. The schema has to be keyed by the stored name.
+  class Dossier
+    include Mongoid::Document
+
+    encrypt_with key_id: 'grolrnFVSSW9Gq04Q87R9Q=='
+
+    embeds_one :secret, class_name: 'Crypt::DossierSecret', store_as: :s
+  end
+
+  class DossierSecret
+    include Mongoid::Document
+
+    field :token, type: String, encrypt: { deterministic: true }
+
+    embedded_in :dossier, class_name: 'Crypt::Dossier'
+  end
+
+  # The same, one level down: both associations use store_as.
+  class Archive
+    include Mongoid::Document
+
+    encrypt_with key_id: 'grolrnFVSSW9Gq04Q87R9Q=='
+
+    embeds_one :entry, class_name: 'Crypt::ArchiveEntry', store_as: :e
+  end
+
+  class ArchiveEntry
+    include Mongoid::Document
+
+    embedded_in :archive, class_name: 'Crypt::Archive'
+    embeds_one :payload, class_name: 'Crypt::ArchivePayload', store_as: :p
+  end
+
+  class ArchivePayload
+    include Mongoid::Document
+
+    field :token, type: String, encrypt: { deterministic: true }
+
+    embedded_in :entry, class_name: 'Crypt::ArchiveEntry'
+  end
+
   # A model that embeds itself. The walk over embedded relations has to stop
   # here, or generating the map never terminates.
   class Comment
@@ -202,5 +244,101 @@ module Crypt
     field :label, type: String, encrypt: { deterministic: true }
 
     embeds_one :missing_note, class_name: 'Crypt::MissingNote'
+  end
+
+  # Two unrelated models stored in one collection, each with its own encrypted
+  # field.
+  class Badge
+    include Mongoid::Document
+
+    store_in collection: 'crypt_badges'
+
+    encrypt_with key_id: 'grolrnFVSSW9Gq04Q87R9Q==', deterministic: true
+
+    field :serial, type: String, encrypt: true
+  end
+
+  class BadgeScan
+    include Mongoid::Document
+
+    store_in collection: 'crypt_badges'
+
+    encrypt_with key_id: 'grolrnFVSSW9Gq04Q87R9Q==', deterministic: true
+
+    field :holder, type: String, encrypt: true
+  end
+
+  # Single collection inheritance. Only Member is registered in
+  # Mongoid.models; the subclasses are not.
+  class Member
+    include Mongoid::Document
+
+    encrypt_with key_id: 'grolrnFVSSW9Gq04Q87R9Q==', deterministic: true
+
+    field :ssn, type: String, encrypt: true
+  end
+
+  class Employee < Member
+    field :salary, type: String, encrypt: true
+  end
+
+  class Contractor < Member
+    field :rate, type: String, encrypt: true
+  end
+
+  # Single collection inheritance where only the subclass is encrypted.
+  class Listing
+    include Mongoid::Document
+
+    field :title, type: String
+  end
+
+  class PrivateListing < Listing
+    encrypt_with key_id: 'grolrnFVSSW9Gq04Q87R9Q==', deterministic: true
+
+    field :owner_ssn, type: String, encrypt: true
+  end
+
+  # An embeds_one target whose subclass adds an encrypted field.
+  class Box
+    include Mongoid::Document
+
+    encrypt_with key_id: 'grolrnFVSSW9Gq04Q87R9Q==', deterministic: true
+
+    embeds_one :item, class_name: 'Crypt::Item'
+  end
+
+  class Item
+    include Mongoid::Document
+
+    field :label, type: String, encrypt: true
+
+    embedded_in :box, class_name: 'Crypt::Box'
+  end
+
+  class SealedItem < Item
+    field :seal, type: String, encrypt: true
+  end
+
+  # An embeds_one target with no encrypted field, whose subclass has one.
+  # Nothing on Locker or Content declares encryption.
+  class Locker
+    include Mongoid::Document
+
+    embeds_one :content, class_name: 'Crypt::Content'
+  end
+
+  class Content
+    include Mongoid::Document
+
+    field :label, type: String
+
+    embedded_in :locker, class_name: 'Crypt::Locker'
+  end
+
+  class SecretContent < Content
+    encrypt_with key_id: 'grolrnFVSSW9Gq04Q87R9Q==', deterministic: true
+
+    field :code, type: String, encrypt: true
   end
 end

@@ -343,7 +343,15 @@ module Mongoid
     #
     # @return [ Document ] The parent document.
     def parentize(document)
+      previous_parent = _parent
       self._parent = document
+      # Pending embedded changes may have cached paths to the previous parent,
+      # including paths that will be used after the move is saved.
+      if previous_parent&.persisted? && document&.new_record? &&
+         !previous_parent.equal?(document) && delayed_atomic_sets.any?
+        _reset_atomic_paths!
+      end
+      document
     end
 
     # Remove a child document from this parent. If an embeds one then set to

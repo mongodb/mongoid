@@ -187,6 +187,21 @@ module Mongoid
       paths.tap { @atomic_paths = paths unless new_record? }
     end
 
+    # Clear cached atomic paths so they use the current embedded positions.
+    #
+    # @api private
+    def reset_atomic_paths
+      @atomic_paths = nil
+    end
+
+    # Return whether atomic paths have been cached for this document.
+    #
+    # @api private
+    # @return [ true | false ] Whether atomic paths are cached.
+    def atomic_paths_cached?
+      !@atomic_paths.nil?
+    end
+
     # Get all the attributes that need to be pulled.
     #
     # @example Get the pulls.
@@ -315,6 +330,33 @@ module Mongoid
       flagged_destroys.clear
     end
 
+    # Invalidate the cached atomic paths for this document and its
+    # descendants.
+    #
+    # Atomic paths are cached for persisted documents. When a document is
+    # attached to a different parent, those cached paths point at the old
+    # location, and so do the paths cached by the batchable association
+    # proxies below it.
+    #
+    # @api private
+    def _reset_atomic_paths!
+      @atomic_paths = nil
+      embedded_relations.each_key do |name|
+        proxy = ivar(name)
+        next unless proxy
+
+        if proxy.respond_to?(:clear_atomic_path_cache, true)
+          proxy.send(:clear_atomic_path_cache, reset_selector: true)
+        end
+
+        target = proxy.respond_to?(:_target) ? proxy._target : proxy
+        children = target.is_a?(Array) ? target : [ target ]
+        children.compact.each do |child|
+          child._reset_atomic_paths!
+        end
+      end
+    end
+
     private
 
     # Clears all pending atomic updates.
@@ -332,6 +374,14 @@ module Mongoid
     # @param [ Modifiers ] mods The atomic modifications.
     # @param [ Document ] doc The document to update for.
     def generate_atomic_updates(mods, doc)
+      # The foreign key array buffers are filled by #atomic_sets below and
+      # are only cleared after a successful save. Clear them first so that
+      # entries left over from an earlier call (for example from #touch or a
+      # failed save) are not written: their keys may point at a different
+      # document after a sibling was removed, and their values may no longer
+      # match the current changes.
+      doc.atomic_array_add_to_sets.clear
+      doc.atomic_array_pulls.clear
       mods.unset(doc.atomic_unsets)
       mods.pull(doc.atomic_pulls)
       mods.set(doc.atomic_sets)

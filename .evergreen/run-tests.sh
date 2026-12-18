@@ -37,10 +37,6 @@ if test "$FLE" = "helper"; then
   sudo apt-get update && sudo apt-get install -y cmake
 fi
 
-if test -n "$APP_TESTS"; then
-  set_env_node
-fi
-
 which bundle
 bundle --version
 
@@ -65,9 +61,6 @@ elif test "$DRIVER" = "stable"; then
 elif test "$DRIVER" = "oldstable"; then
   bundle install --gemfile=gemfiles/driver_oldstable.gemfile
   BUNDLE_GEMFILE=gemfiles/driver_oldstable.gemfile
-elif test "$DRIVER" = "min"; then
-  bundle install --gemfile=gemfiles/driver_min.gemfile
-  BUNDLE_GEMFILE=gemfiles/driver_min.gemfile
 elif test "$DRIVER" = "bson-min"; then
   bundle install --gemfile=gemfiles/bson_min.gemfile
   BUNDLE_GEMFILE=gemfiles/bson_min.gemfile
@@ -80,9 +73,6 @@ elif test "$DRIVER" = "stable-jruby"; then
 elif test "$DRIVER" = "oldstable-jruby"; then
   bundle install --gemfile=gemfiles/driver_oldstable_jruby.gemfile
   BUNDLE_GEMFILE=gemfiles/driver_oldstable_jruby.gemfile
-elif test "$DRIVER" = "min-jruby"; then
-  bundle install --gemfile=gemfiles/driver_min_jruby.gemfile
-  BUNDLE_GEMFILE=gemfiles/driver_min_jruby.gemfile
 elif test "$RAILS" = "master-jruby"; then
   bundle install --gemfile=gemfiles/rails-master_jruby.gemfile
   BUNDLE_GEMFILE=gemfiles/rails-master_jruby.gemfile
@@ -110,10 +100,6 @@ elif test -n "$TEST_I18N_FALLBACKS"; then
     spec/mongoid/criteria_spec.rb spec/mongoid/contextual/mongo_spec.rb \
     --format Rfc::Riff --format RspecJunitFormatter --out tmp/rspec.xml
 elif test -n "$APP_TESTS"; then
-  if test -z "$DOCKER_PRELOAD"; then
-    ./spec/shared/bin/install-node
-  fi
-
   bundle exec rspec spec/integration/app_spec.rb --format Rfc::Riff --format RspecJunitFormatter --out tmp/rspec.xml
 else
   bundle exec rake ci
