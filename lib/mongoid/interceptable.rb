@@ -29,6 +29,10 @@ module Mongoid
       before_validation
     ].freeze
 
+    LEGACY_COMPILE_CALLBACKS =
+      ActiveSupport::Callbacks::CallbackChain.instance_method(:compile).arity == 0
+    private_constant :LEGACY_COMPILE_CALLBACKS
+
     included do
       extend ActiveModel::Callbacks
       include ActiveModel::Validations::Callbacks
@@ -399,23 +403,15 @@ module Mongoid
     #
     # @return [ Object ] The result of the chain execution.
     def run_targeted_callbacks(place, kind)
-      name = "_run__#{place}__#{kind}__callbacks"
-      unless respond_to?(name, true)
-        chain = ActiveSupport::Callbacks::CallbackChain.new(name, {})
-        send("_#{kind}_callbacks").each do |callback|
-          chain.append(callback) if callback.kind == place
-        end
-        self.class.send :define_method, name do
-          env = ActiveSupport::Callbacks::Filters::Environment.new(self, false, nil)
-          sequence = compile_callbacks(chain)
-          sequence.invoke_before(env)
-          env.value = !env.halted
-          sequence.invoke_after(env)
-          env.value
-        end
-        self.class.send :protected, name
-      end
-      send(name)
+      chain = send("_#{kind}_callbacks")
+      return true if chain.empty?
+
+      env = ActiveSupport::Callbacks::Filters::Environment.new(self, false, nil)
+      sequence = compile_callbacks(chain, place)
+      sequence.invoke_before(env)
+      env.value = !env.halted
+      sequence.invoke_after(env)
+      env.value
     end
 
     # Compile the callback chain.
@@ -428,9 +424,13 @@ module Mongoid
     #
     # @return [ ActiveSupport::Callbacks::CallbackSequence ] The compiled callback sequence.
     def compile_callbacks(chain, type = nil)
-      if chain.method(:compile).arity == 0
+      if LEGACY_COMPILE_CALLBACKS
         # ActiveSupport < 7.1
-        chain.compile
+        return chain.compile if type.nil?
+
+        targeted = ActiveSupport::Callbacks::CallbackChain.new(chain.name, chain.config)
+        chain.each { |cb| targeted.append(cb) if cb.kind == type }
+        targeted.compile
       else
         # ActiveSupport >= 7.1
         chain.compile(type)

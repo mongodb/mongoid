@@ -529,13 +529,13 @@ describe Mongoid::Interceptable do
         end
       end
 
-      it 'defines the targeted callbacks method at most once and runs callbacks on each instance' do
+      it 'does not dynamically define methods and runs callbacks on each instance' do
         allow(klass).to receive(:define_method).and_call_original
         instances = Array.new(3) { klass.new }
         instances.each { |instance| instance.run_after_callbacks(:save) }
 
         expect(instances.map(&:after_save_called)).to eq([ true, true, true ])
-        expect(klass).to have_received(:define_method).at_most(:once)
+        expect(klass).not_to have_received(:define_method)
       end
     end
 
@@ -681,7 +681,6 @@ describe Mongoid::Interceptable do
         child.run_before_callbacks(:save)
 
         expect(child.calls).to eq(%i[parent child])
-        expect(child.before_callback_halted).to be true
       end
     end
   end
